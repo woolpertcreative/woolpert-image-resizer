@@ -1,0 +1,522 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Woolpert Image Resizer</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <!-- Cropper.js -->
+  <link href="https://unpkg.com/cropperjs@1.6.2/dist/cropper.css" rel="stylesheet" />
+  <script src="https://unpkg.com/cropperjs@1.6.2/dist/cropper.js"></script>
+  <style>
+    :root { --bg:#0f1115; --card:#161a22; --muted:#9aa3b2; --fg:#e6e9ef; --accent:#4f8cff; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto; background:var(--bg); color:var(--fg); }
+    .wrap { max-width: 1200px; margin: 24px auto; padding: 16px; }
+    .card { background: var(--card); border: 1px solid #222735; border-radius: 14px; padding: 16px; transition: outline-color .15s ease; }
+    .row { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+    .btn { background:#1f2430; color:var(--fg); border:1px solid #2b3242; padding:8px 12px; border-radius:10px; cursor:pointer; transition:0.2s background; }
+    .btn:hover { background:#2a3245; }
+    .btn[disabled] { opacity:.55; cursor:not-allowed; }
+    .btn.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+    .btn.primary:hover { background:#3878f8; }
+    .btn.danger { background:#552222; border-color:#773333; color:#ffbaba; }
+    .btn.danger:hover { background:#662b2b; }
+    .btn.big { padding:10px 16px; border-radius:999px; font-weight:600; }
+    .hint { color:var(--muted); font-size:12px; }
+    .spacer { flex:1 1 auto; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(160px,1fr)); gap:12px; margin-top:12px; }
+    .thumb { position:relative; background:#0b0d12; border:1px solid #2b3242; border-radius:10px; overflow:hidden; }
+    .thumb img { width:100%; height:140px; object-fit:cover; display:block; }
+    .thumb .meta { display:flex; justify-content:space-between; align-items:center; padding:6px 8px; font-size:12px; color:#c9d1e1; }
+    .thumb input[type="checkbox"] { transform:scale(1.2); }
+    .thumb .open { position:absolute; top:8px; right:8px; background:rgba(0,0,0,.5); border:1px solid #2b3242; color:#fff; border-radius:8px; padding:4px 6px; font-size:12px; cursor:pointer; }
+    .toolbar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:8px; }
+    .pill { padding:6px 10px; border-radius:999px; background:#1b202b; border:1px solid #2b3242; }
+    .footer-bar { text-align:center; margin-top:18px; }
+    .footer-bar .btn { padding:10px 18px; font-weight:600; border-radius:12px; }
+
+    /* Full-page Drag & Drop highlight */
+    body.dropping { outline: 3px dashed var(--accent); outline-offset: -8px; }
+    body.dropping::after {
+      content: "Drop images to add them";
+      position: fixed; top: 6px; left: 50%; transform: translateX(-50%);
+      background: #16213a; border:1px solid #2b3242; color:#e6e9ef;
+      padding: 6px 10px; border-radius: 999px; font-size: 12px; z-index: 10000;
+    }
+
+    /* Empty state */
+    .empty {
+      display:flex; align-items:center; justify-content:center;
+      border:1px dashed #2b3242; border-radius:12px; padding:24px; color:var(--muted);
+      min-height: 140px; text-align:center;
+    }
+
+    /* Modal */
+    .modal { position:fixed; inset:0; background:rgba(0,0,0,.6); display:none; align-items:center; justify-content:center; z-index:9999; }
+    .modal.open { display:flex; }
+    .modal-card { width:min(96vw,1100px); height:min(92vh,720px); background:var(--card); border:1px solid #222735; border-radius:14px; display:flex; flex-direction:column; }
+    .modal-head, .modal-foot { padding:10px 12px; border-bottom:1px solid #222735; }
+    .modal-foot { border-top:1px solid #222735; border-bottom:none; display:flex; gap:8px; justify-content:flex-end; }
+    .stage { position:relative; flex:1; margin:10px 12px; border:1px dashed #2b3242; border-radius:12px; background:#0b0d12; overflow:hidden; }
+    #modalImage { max-width:none; width:100%; }
+    .no-guides .cropper-dashed, .no-guides .cropper-center, .no-guides .cropper-line { display:none !important; }
+
+    /* Quick Export "active" visual (remembers last used) */
+    .btn.quick.active {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px rgba(79,140,255,.25);
+    }
+
+    /* Focus outlines for a11y */
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Woolpert Image Resizer</h1>
+    <p class="hint">
+      Upload, <strong>drag & drop anywhere</strong>, or <strong>paste</strong> images (⌘/Ctrl+V) — up to 25.
+      Select some → use <strong>Quick Export</strong> to auto-center crop & export exact sizes (JPEG q=0.88).
+      Click a thumbnail for precision cropping.
+    </p>
+
+    <div class="card" id="card" aria-label="Drop area">
+      <!-- Top bar -->
+      <div class="row">
+        <label class="btn" aria-label="Upload images">
+          <input id="fileInput" type="file" accept="image/*" hidden multiple />
+          Upload images (max 25)
+        </label>
+
+        <!-- Selected pill + BIG Select all button (moved left) -->
+        <span class="pill">Selected: <span id="selCount" class="count">0</span></span>
+        <button id="selectAll" class="btn big" aria-label="Select all images" disabled>Select all</button>
+
+        <span class="spacer"></span>
+        <button id="clearSel" class="btn" aria-label="Clear selection" disabled>Clear selection</button>
+      </div>
+
+      <!-- Quick Export -->
+      <div class="toolbar" aria-label="Quick export sizes">
+        <strong>Quick Export (auto-center):</strong>
+        <button class="btn quick" data-size="500x500" disabled>500×500</button>
+        <button class="btn quick" data-size="1024x768" disabled>1024×768</button>
+        <button class="btn quick" data-size="1000x500" disabled>1000×500</button>
+        <button class="btn quick" data-size="1920x1080" disabled>1920×1080</button>
+        <span class="hint">Downloads JPEGs at these exact sizes (q=0.88).</span>
+      </div>
+
+      <!-- Gallery -->
+      <div id="gallery" class="grid" aria-live="polite"></div>
+
+      <!-- Empty state -->
+      <div id="empty" class="empty">Drop images here, paste (⌘/Ctrl+V), or click “Upload images”.</div>
+
+      <!-- Footer -->
+      <div class="footer-bar">
+        <button id="resetAll" class="btn danger" aria-label="Clear all images" disabled>🗑️ Clear All Images</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal -->
+  <div id="modal" class="modal" role="dialog" aria-modal="true" aria-label="Precision crop">
+    <div class="modal-card">
+      <div class="modal-head row">
+        <strong id="modalTitle">Edit</strong>
+        <span class="spacer"></span>
+        <label class="row" style="gap:6px"><input id="gridToggle" type="checkbox" checked /> Grid</label>
+        <label>Zoom <input id="zoomRange" type="range" min="0.1" max="3" step="0.01" value="1" /></label>
+        <button id="closeModal" class="btn">Close</button>
+      </div>
+      <div id="modalStage" class="stage">
+        <img id="modalImage" alt="edit" />
+      </div>
+      <div class="modal-foot">
+        <span class="row" style="margin-right:auto; gap:6px">
+          <span class="hint">Overlay size:</span>
+          <button class="btn overlay" data-size="500x500">500×500</button>
+          <button class="btn overlay" data-size="1024x768">1024×768</button>
+          <button class="btn overlay" data-size="1000x500">1000×500</button>
+          <button class="btn overlay" data-size="1920x1080">1920×1080</button>
+        </span>
+        <button id="downloadCurrent" class="btn primary">Download current crop</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // ==========================
+    // Config & global state
+    // ==========================
+    const MAX_FILES = 25;
+    const JPEG_QUALITY = 0.88;
+    const LAST_SIZE_KEY = 'wir:lastQuickSize'; // remember last quick size
+
+    const images = []; // {id, url, name, w, h, selected}
+    let modalCropper = null;
+    let currentEditId = null;
+    let objectUrls = [];
+    let dragDepth = 0;
+
+    // ==========================
+    // Elements
+    // ==========================
+    const card = document.getElementById('card');
+    const fileInput = document.getElementById('fileInput');
+    const gallery = document.getElementById('gallery');
+    const emptyState = document.getElementById('empty');
+    const selCount = document.getElementById('selCount');
+    const selectAllBtn = document.getElementById('selectAll');
+    const clearSelBtn = document.getElementById('clearSel');
+    const resetAllBtn = document.getElementById('resetAll');
+
+    const modal = document.getElementById('modal');
+    const modalImage = document.getElementById('modalImage');
+    const modalStage = document.getElementById('modalStage');
+    const modalTitle = document.getElementById('modalTitle');
+    const closeModalBtn = document.getElementById('closeModal');
+    const gridToggle = document.getElementById('gridToggle');
+    const zoomRange = document.getElementById('zoomRange');
+    const downloadCurrent = document.getElementById('downloadCurrent');
+
+    // ==========================
+    // Stop browser navigating on drop
+    // ==========================
+    ['dragover', 'drop'].forEach(ev => {
+      window.addEventListener(ev, (e) => { e.preventDefault(); }, { passive:false });
+    });
+
+    // ==========================
+    // Uploads (picker, drag&drop anywhere, paste)
+    // ==========================
+    fileInput.addEventListener('change', async (e) => {
+      await addFiles(e.target.files);
+      fileInput.value = '';
+    });
+
+    // Full-page drag highlight
+    ['dragenter','dragover'].forEach(ev => {
+      window.addEventListener(ev, (e) => {
+        if (!isFileDrag(e)) return;
+        e.preventDefault();
+        dragDepth++;
+        document.body.classList.add('dropping');
+      });
+    });
+    ['dragleave','drop'].forEach(ev => {
+      window.addEventListener(ev, (e) => {
+        if (!isFileDrag(e)) return;
+        e.preventDefault();
+        dragDepth = Math.max(0, dragDepth - 1);
+        if (ev === 'drop' || dragDepth === 0) document.body.classList.remove('dropping');
+      });
+    });
+    window.addEventListener('drop', async (e) => {
+      const files = extractFilesFromDataTransfer(e.dataTransfer);
+      if (!files.length) return;
+      await addFiles(files);
+    });
+
+    // Paste-to-upload (⌘/Ctrl+V)
+    window.addEventListener('paste', async (e) => {
+      const items = e.clipboardData?.items || [];
+      const files = [];
+      for (const it of items) {
+        if (it.kind === 'file') {
+          const f = it.getAsFile();
+          if (f && f.type.startsWith('image/')) files.push(f);
+        }
+      }
+      if (files.length) await addFiles(files);
+    });
+
+    function isFileDrag(e) {
+      const dt = e.dataTransfer;
+      if (!dt) return false;
+      const types = Array.from(dt.types || []);
+      if (types.includes('Files')) return true;
+      if (types.includes('public.file-url') || types.includes('com.apple.pasteboard.promised-file-url')) return true;
+      return false;
+    }
+    function extractFilesFromDataTransfer(dt) {
+      const out = [];
+      if (!dt) return out;
+      if (dt.items && dt.items.length) {
+        for (const it of dt.items) {
+          if (it.kind === 'file') {
+            const f = it.getAsFile();
+            if (f && f.type.startsWith('image/')) out.push(f);
+          }
+        }
+      } else if (dt.files && dt.files.length) {
+        for (const f of dt.files) if (f.type.startsWith('image/')) out.push(f);
+      }
+      return out;
+    }
+
+    async function addFiles(files) {
+      if (!files?.length) return;
+
+      if (images.length + files.length > MAX_FILES) {
+        alert(`Max ${MAX_FILES} images. You already have ${images.length}.`);
+      }
+      const allowed = Array.from(files).slice(0, MAX_FILES - images.length);
+      for (const f of allowed) {
+        if (!f.type.startsWith('image/')) continue;
+        const url = URL.createObjectURL(f);
+        objectUrls.push(url);
+        const { w, h } = await getDims(url);
+        images.push({ id: crypto.randomUUID(), url, name: f.name || 'pasted-image.jpg', w, h, selected: false });
+      }
+      renderGallery();
+    }
+
+    function getDims(url) {
+      return new Promise((res, rej) => {
+        const img = new Image();
+        img.onload = () => res({ w: img.naturalWidth, h: img.naturalHeight });
+        img.onerror = rej;
+        img.src = url;
+      });
+    }
+
+    // ==========================
+    // Gallery & controls
+    // ==========================
+    function renderGallery() {
+      emptyState.style.display = images.length ? 'none' : 'flex';
+      selCount.textContent = images.filter(i => i.selected).length;
+
+      gallery.innerHTML = images.map(i => `
+        <div class="thumb" data-id="${i.id}">
+          <img src="${i.url}" alt="${escapeHtml(i.name)}" loading="lazy"/>
+          <button class="open" aria-label="Edit ${escapeHtml(i.name)}">Edit</button>
+          <div class="meta">
+            <label style="display:flex;align-items:center;gap:6px;">
+              <input type="checkbox" ${i.selected ? 'checked' : ''} aria-label="Select ${escapeHtml(i.name)}"/>
+              <span>${i.w}×${i.h}</span>
+            </label>
+            <span class="hint" title="${escapeHtml(i.name)}">${shortName(i.name)}</span>
+          </div>
+        </div>
+      `).join('');
+
+      gallery.querySelectorAll('.thumb input[type="checkbox"]').forEach(cb => {
+        cb.addEventListener('change', (e) => {
+          const id = e.target.closest('.thumb').dataset.id;
+          const item = images.find(x => x.id === id); if (!item) return;
+          item.selected = e.target.checked;
+          selCount.textContent = images.filter(i => i.selected).length;
+          updateControlsState();
+        });
+      });
+      gallery.querySelectorAll('.open, .thumb img').forEach(el => {
+        el.addEventListener('click', (e) => {
+          const id = e.target.closest('.thumb').dataset.id;
+          openModal(id);
+        });
+      });
+
+      updateControlsState();
+    }
+
+    function updateControlsState() {
+      const anyImages = images.length > 0;
+      const anySelected = images.some(i => i.selected);
+
+      selectAllBtn.disabled = !anyImages;
+      clearSelBtn.disabled = !anyImages;
+      resetAllBtn.disabled = !anyImages;
+
+      document.querySelectorAll('.btn.quick').forEach(b => b.disabled = !anySelected);
+    }
+
+    selectAllBtn.onclick = () => { images.forEach(i => i.selected = true); renderGallery(); };
+    clearSelBtn.onclick = () => { images.forEach(i => i.selected = false); renderGallery(); };
+
+    resetAllBtn.onclick = () => {
+      if (!images.length) return;
+      images.length = 0;
+      objectUrls.forEach(u => URL.revokeObjectURL(u));
+      objectUrls = [];
+      renderGallery();
+    };
+
+    function shortName(name='') { return name.length > 18 ? name.slice(0,16) + '…' : name; }
+    function escapeHtml(s=''){ return s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+    // ==========================
+    // Quick Export (auto-center crop to exact pixels) + remember last size
+    // ==========================
+    const quickButtons = Array.from(document.querySelectorAll('.btn.quick'));
+    quickButtons.forEach(btn => {
+      btn.addEventListener('click', () => {
+        const size = btn.getAttribute('data-size');
+        setLastQuickSize(size);
+        highlightQuickButton(size);
+        batchQuickExport(size);
+      });
+    });
+
+    // initialize highlight from localStorage on load
+    const savedSize = getLastQuickSize();
+    if (savedSize) highlightQuickButton(savedSize);
+
+    function setLastQuickSize(size) { try { localStorage.setItem(LAST_SIZE_KEY, size); } catch {} }
+    function getLastQuickSize() { try { return localStorage.getItem(LAST_SIZE_KEY) || ''; } catch { return ''; } }
+    function highlightQuickButton(size) {
+      quickButtons.forEach(b => b.classList.remove('active'));
+      const target = quickButtons.find(b => b.getAttribute('data-size') === size);
+      if (target) target.classList.add('active');
+    }
+
+    async function batchQuickExport(sizeStr) {
+      const [tw, th] = sizeStr.split('x').map(Number);
+      const selected = images.filter(i => i.selected);
+      if (!selected.length) return alert('Select at least one image.');
+
+      for (const item of selected) {
+        const blob = await autoCenterCropToSize(item.url, item.w, item.h, tw, th);
+        downloadBlob(blob, `${basename(item.name)}-${tw}x${th}.jpg`);
+      }
+    }
+
+    async function autoCenterCropToSize(url, iw, ih, tw, th) {
+      const img = await loadImage(url);
+      const targetAspect = tw / th;
+      const imgAspect = iw / ih;
+
+      let sx, sy, sw, sh;
+      if (imgAspect > targetAspect) {
+        sh = ih;
+        sw = Math.round(sh * targetAspect);
+        sx = Math.round((iw - sw) / 2);
+        sy = 0;
+      } else {
+        sw = iw;
+        sh = Math.round(sw / targetAspect);
+        sx = 0;
+        sy = Math.round((ih - sh) / 2);
+      }
+
+      const c = document.createElement('canvas');
+      c.width = tw; c.height = th;
+      const ctx = c.getContext('2d');
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, tw, th);
+
+      return new Promise(res => c.toBlob(res, 'image/jpeg', JPEG_QUALITY));
+    }
+
+    function loadImage(url) { return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; }); }
+    function basename(name='image') { const dot = name.lastIndexOf('.'); return dot > 0 ? name.slice(0, dot) : name; }
+    function downloadBlob(blob, filename) { const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = filename; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); }
+
+    // ==========================
+    // Modal (precision crop)
+    // ==========================
+    function openModal(id) {
+      const item = images.find(i => i.id === id); if (!item) return;
+      currentEditId = id;
+      modalTitle.textContent = item.name;
+      modalImage.src = item.url;
+      modal.classList.add('open');
+
+      modalImage.onload = () => {
+        if (modalCropper) { modalCropper.destroy(); modalCropper = null; }
+        modalStage.classList.toggle('no-guides', !gridToggle.checked);
+
+        modalCropper = new Cropper(modalImage, {
+          viewMode: 1,
+          dragMode: 'move',
+          autoCropArea: 1,
+          responsive: true,
+          background: false,
+          movable: true,
+          zoomable: true,
+          scalable: false,
+          rotatable: false,
+          checkOrientation: true,
+          guides: true,
+          ready() { zoomRange.value = '1'; modalCropper.setAspectRatio(NaN); }
+        });
+      };
+    }
+
+    function closeModal() {
+      if (modalCropper) { modalCropper.destroy(); modalCropper = null; }
+      modal.classList.remove('open');
+      currentEditId = null;
+    }
+
+    closeModalBtn.addEventListener('click', closeModal);
+    modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
+
+    document.querySelectorAll('.btn.overlay').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (!modalCropper) return;
+        const [w, h] = btn.getAttribute('data-size').split('x').map(Number);
+        modalCropper.setAspectRatio(w / h);
+        const canvas = modalCropper.getCanvasData();
+        const mW = canvas.width * 0.8, mH = canvas.height * 0.8;
+        let cw = mW, ch = cw * (h / w);
+        if (ch > mH) { ch = mH; cw = ch * (w / h); }
+        const left = canvas.left + (canvas.width - cw)/2;
+        const top  = canvas.top + (canvas.height - ch)/2;
+        modalCropper.setCropBoxData({ left, top, width: cw, height: ch });
+      });
+    });
+
+    gridToggle.addEventListener('change', () => {
+      modalStage.classList.toggle('no-guides', !gridToggle.checked);
+    });
+
+    zoomRange.addEventListener('input', (e) => {
+      if (!modalCropper) return;
+      const val = parseFloat(e.target.value);
+      const canvas = modalCropper.getCanvasData();
+      const center = { x: canvas.left + canvas.width/2, y: canvas.top + canvas.height/2 };
+      modalCropper.zoomTo(val, center);
+    });
+
+    downloadCurrent.addEventListener('click', () => {
+      if (!modalCropper) return;
+      const box = modalCropper.getCropBoxData();
+      const ratio = box.width / box.height;
+      const target = guessTargetFromRatio(ratio);
+      const canvas = modalCropper.getCroppedCanvas({
+        width: target.w, height: target.h, imageSmoothingEnabled:true, imageSmoothingQuality:'high'
+      });
+      canvas.toBlob((blob) => {
+        if (!blob) return;
+        downloadBlob(blob, `manual-${target.w}x${target.h}.jpg`);
+      }, 'image/jpeg', JPEG_QUALITY);
+    });
+
+    function guessTargetFromRatio(r) {
+      const presets = [
+        {w:500,h:500, r:1},
+        {w:1024,h:768, r:1024/768},
+        {w:1000,h:500, r:2},
+        {w:1920,h:1080, r:1920/1080}
+      ];
+      let best = presets[0], diff = Math.abs(r - presets[0].r);
+      for (let i=1;i<presets.length;i++){
+        const d = Math.abs(r - presets[i].r);
+        if (d < diff) { diff = d; best = presets[i]; }
+      }
+      return best;
+    }
+
+    // Cleanup object URLs on unload
+    window.addEventListener('beforeunload', () => {
+      objectUrls.forEach(u => URL.revokeObjectURL(u));
+    });
+
+    // Initial
+    renderGallery();
+  </script>
+</body>
+</html>
